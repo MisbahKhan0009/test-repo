@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A quiet crescent: the unsaid, held. -->
+    <path android:fillColor="#75F0B5" android:pathData="M60,30 C46,30 36,41 36,54 C36,67 46,78 60,78 C66,78 71,76 75,73 C62,72 54,64 54,54 C54,44 62,36 75,35 C71,32 66,30 60,30 Z"/>
+</vector>
