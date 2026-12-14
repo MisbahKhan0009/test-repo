@@ -54,3 +54,13 @@ buttons with no shadows.
 
 ## Licence note
 youtubedl-android is GPL-3.0, so a shared build of Grab has to be GPL-3.0 too.
+
+## Status (14 Dec 2026)
+Steps 1 to 6 are done: the APK builds on GitHub Actions and unit tests pass.
+Step 7 is next: nothing has been run on a phone yet.
+
+To check on the phone
+- yt-dlp starts on first launch and a YouTube video downloads with sound
+- Picker on an image heavy site, Select all, files arrive in Download/Grab
+- Downloads continue with the screen off; pause, resume and retry
+- A download from a site that needs sign in
