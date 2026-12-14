@@ -73,3 +73,12 @@ To check on the phone
 5. Emulator test on GitHub Actions (push to `grab-test`): Download, Select all and saving files pass
 
 Still to check on a real phone: YouTube downloads, YouTube ad skip, sites that need sign in.
+
+## Version 0.3
+1. Stronger ad block: bigger host list, EasyList rules (requests and page boxes), popup and
+   redirect blocking, script that runs before the page (needed for YouTube ads), service workers
+2. One entry per video, 720p or the next best below it by default, quality can be changed
+3. Download speed on the downloads screen and in the notification
+4. Settings: downloads at the same time, parts per file (own splitter for direct files,
+   aria2c and parallel fragments for yt-dlp)
+5. Emulator test covers each of these
