@@ -35,7 +35,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
           script: python3 tools/ui_test.py
       - name: Save results

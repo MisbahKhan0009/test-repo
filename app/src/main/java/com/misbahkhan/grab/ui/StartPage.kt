@@ -116,7 +116,8 @@ class StartPage(
         addView(letter, LinearLayout.LayoutParams(Style.dp(context, 62), Style.dp(context, 62)))
         val name = Style.label(context, site.name, 13f, Style.dim)
         name.isSingleLine = true
-        addView(name)
+        name.gravity = Gravity.CENTER
+        addView(name, Style.fill())
         Style.gap(name, top = 8)
         Style.pressable(this) { onOpen(site.url) }
     }
