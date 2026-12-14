@@ -1,0 +1,56 @@
+# Grab: plan
+
+Grab (working name) is an Android browser with yt-dlp built in. You browse a site,
+press Download, and pick which videos and images to save in full quality.
+
+## Scope of version 1
+
+Browser
+- Tabs, address bar with search, back, forward, reload
+- Bookmarks, desktop site switch
+- Site logins stay in the app and are passed to downloads as cookies
+
+Finding media
+- Scan of the open page: images, videos, links to media files
+- Media addresses seen while the page loads (mp4, m3u8, mpd and similar)
+- The page itself, handed to yt-dlp; playlists are listed item by item
+
+Picking
+- Grid with thumbnails, filter by All, Videos, Images
+- Tick items one by one, or Select all
+- Small icons and tracking pixels hidden by default
+
+Downloading
+- Videos: yt-dlp, best video and audio, merged with ffmpeg
+- Images and direct files: the app's own downloader, asking for the original size
+- Foreground service, queue, progress, pause, resume, retry, cancel
+- Files go to Download/Grab
+- yt-dlp can be updated from the menu
+
+## Not included
+- DRM protected services
+- iOS
+- Play Store release (the APK is installed directly)
+
+## Stack
+- Kotlin, plain Android views, own theme (no Material components)
+- System WebView
+- youtubedl-android 0.18.1 (Python, yt-dlp, QuickJS) and its ffmpeg module
+- minSdk 24, targetSdk 34
+- APK built by GitHub Actions
+
+## Look
+Black background, grain and a soft glow from one corner, flat single colour
+buttons with no shadows.
+
+## Steps
+1. Plan (this file)
+2. Media finding and full size image rules, with unit tests
+3. Browser screen
+4. Picker
+5. Download service and downloads screen
+6. GitHub Actions build, fix until the APK builds
+7. Test on a phone and fix what breaks
+
+## Licence note
+youtubedl-android is GPL-3.0, so a shared build of Grab has to be GPL-3.0 too.
