@@ -64,3 +64,10 @@ To check on the phone
 - Picker on an image heavy site, Select all, files arrive in Download/Grab
 - Downloads continue with the screen off; pause, resume and retry
 - A download from a site that needs sign in
+
+## Version 0.2
+1. Crash on the Download button: the picker redraws itself before its `note` field is set
+2. Ad block with an on/off switch: blocked host list, hidden ad boxes, YouTube ad skip
+3. New interface: start page, own icons and font, floating bottom bar, new picker and downloads screens
+4. Google as the default search engine
+5. Emulator run on GitHub Actions that opens the screens, downloads files and takes screenshots
