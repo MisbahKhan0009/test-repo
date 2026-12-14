@@ -39,8 +39,10 @@ def shot(name):
 def nodes():
     for _ in range(5):
         adb("shell rm -f /sdcard/ui.xml")
-        adb("shell uiautomator dump /sdcard/ui.xml", 40)
+        said = adb("shell uiautomator dump /sdcard/ui.xml 2>&1", 40)
         text = adb("shell cat /sdcard/ui.xml")
+        if not text.startswith("<?xml"):
+            log("screen dump failed:", said.strip()[:200])
         if text.startswith("<?xml"):
             return list(ET.fromstring(text.encode()).iter("node"))
         time.sleep(2)
@@ -91,6 +93,7 @@ def main():
 
     adb(f"shell am start -W -n {APP}/.MainActivity")
     time.sleep(20)
+    log(adb("shell dumpsys activity activities | grep -E 'mResumedActivity|topResumed'").strip())
     shot("1-start")
     alive("start page:")
 
@@ -124,6 +127,9 @@ def main():
     shot("9-start")
     alive("end:")
 
+    sh(f"adb logcat -d -v time > {OUT}/full.log")
+    sh(f"grep -nE 'com.misbahkhan|AndroidRuntime|FATAL|DEBUG  |lowmemory|am_kill|Killing|ANR in' {OUT}/full.log | tail -150 > {OUT}/logcat.txt")
+    os.remove(f"{OUT}/full.log")
     log("--- crashes")
     log(adb("logcat -d -b crash").strip() or "none")
     log("--- app errors")
