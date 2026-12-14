@@ -494,7 +494,8 @@ class MainActivity : Activity() {
         }
         val entries = info.optJSONArray("entries")
         if (entries == null) {
-            return listOf(Found(page, Kind.PAGE, text(info, "title").ifEmpty { page }, thumb(info)))
+            val title = text(info, "title").ifEmpty { page }
+            return listOf(Found(page, Kind.PAGE, title, thumb(info), same = text(info, "url").ifEmpty { null }))
         }
         return (0 until entries.length()).mapNotNull { i ->
             val entry = entries.optJSONObject(i) ?: return@mapNotNull null

@@ -10,6 +10,8 @@ data class Found(
     val fallback: String? = null,
     val width: Int = 0,
     val height: Int = 0,
+    /** File address this item stands for, so it is not listed a second time. */
+    val same: String? = null,
 ) {
     val isSmall: Boolean get() = kind == Kind.IMAGE && width in 1..119 && height in 1..119
 }

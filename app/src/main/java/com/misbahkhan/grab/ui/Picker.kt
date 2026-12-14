@@ -32,6 +32,7 @@ class Picker(
     // Every property the screen reads while drawing is declared above init.
     private val items = LinkedHashMap<String, Found>()
     private val selected = LinkedHashSet<String>()
+    private val covered = HashSet<String>()
     private var shown = emptyList<Found>()
     private var filter = Filter.ALL
     private var showSmall = false
@@ -115,6 +116,7 @@ class Picker(
     }
 
     fun add(found: List<Found>, first: Boolean = false) {
+        found.forEach { item -> item.same?.let { covered.add(it); selected.remove(it) } }
         if (first) {
             val merged = LinkedHashMap<String, Found>()
             found.forEach { merged[it.url] = it }
@@ -144,7 +146,7 @@ class Picker(
 
     private fun refresh() {
         shown = items.values.filter {
-            (showSmall || !it.isSmall) && when (filter) {
+            it.url !in covered && (showSmall || !it.isSmall) && when (filter) {
                 Filter.ALL -> true
                 Filter.VIDEOS -> it.kind != Kind.IMAGE
                 Filter.IMAGES -> it.kind == Kind.IMAGE
