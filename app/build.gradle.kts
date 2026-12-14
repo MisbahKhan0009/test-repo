@@ -11,8 +11,8 @@ android {
         applicationId = "com.misbahkhan.grab"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         ndk {
             abiFilters += "arm64-v8a"
             if (project.hasProperty("emulator")) abiFilters += "x86_64"
@@ -32,6 +32,8 @@ android {
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
+    implementation("androidx.webkit:webkit:1.11.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

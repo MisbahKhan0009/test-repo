@@ -16,13 +16,15 @@ import android.widget.TextView
 import com.misbahkhan.grab.R
 import com.misbahkhan.grab.media.Found
 import com.misbahkhan.grab.media.Kind
+import com.misbahkhan.grab.media.Videos
 
 /** Full screen list of what was found, with single, multiple and select all. */
 class Picker(
     context: Context,
     private val referer: String,
     private val userAgent: String,
-    private val onDownload: (List<Found>) -> Unit,
+    initialQuality: Int,
+    private val onDownload: (List<Found>, Int) -> Unit,
     private val onScroll: () -> Unit,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
@@ -33,6 +35,9 @@ class Picker(
     private val items = LinkedHashMap<String, Found>()
     private val selected = LinkedHashSet<String>()
     private val covered = HashSet<String>()
+    private var engineFound = false
+    private var quality = initialQuality
+    private var choosing = false
     private var shown = emptyList<Found>()
     private var filter = Filter.ALL
     private var showSmall = false
@@ -52,7 +57,12 @@ class Picker(
     private val selectButton = Style.pill(context, "Select all") { toggleAll() }
     private val downloadButton = Style.pill(context, "Download", R.drawable.i_download, Style.accent, Style.onAccent) {
         val chosen = items.values.filter { it.url in selected }
-        if (chosen.isNotEmpty()) onDownload(chosen)
+        if (chosen.isNotEmpty()) onDownload(chosen, quality)
+    }
+    private val qualityChip = Style.pill(context, "720p", R.drawable.i_film) { choosing = !choosing; refresh() }
+    private val choices = Style.row(context)
+    private val choiceChips = Videos.qualities.map { q ->
+        Style.pill(context, Videos.name(q)) { quality = q; choosing = false; refresh() }
     }
     private val empty = Style.label(context, "Nothing found yet", 16f, Style.dim)
     private val adapter = Cells()
@@ -85,7 +95,21 @@ class Picker(
         chips.addView(smallChip, Style.weighted(height = Style.dp(context, 42), weight = 1.3f))
         smallChip.minimumHeight = Style.dp(context, 42)
         addView(chips, Style.fill())
-        Style.gap(chips, top = 14, bottom = 12)
+        Style.gap(chips, top = 14, bottom = 8)
+
+        val video = Style.row(context)
+        video.addView(Style.label(context, "Video quality", 14f, Style.dim), Style.weighted())
+        qualityChip.minimumHeight = Style.dp(context, 40)
+        video.addView(qualityChip, LayoutParams(LayoutParams.WRAP_CONTENT, Style.dp(context, 40)))
+        addView(video, Style.fill())
+        Style.gap(video, bottom = 8)
+        choiceChips.forEach {
+            it.minimumHeight = Style.dp(context, 40)
+            choices.addView(it, Style.weighted(height = Style.dp(context, 40)))
+            Style.gap(it, right = 6)
+        }
+        addView(choices, Style.fill())
+        Style.gap(choices, bottom = 10)
 
         val grid = GridView(context).apply {
             numColumns = 2
@@ -116,7 +140,11 @@ class Picker(
     }
 
     fun add(found: List<Found>, first: Boolean = false) {
-        found.forEach { item -> item.same?.let { covered.add(it); selected.remove(it) } }
+        // Once yt-dlp has the page's video, the raw player and network files are the same thing again.
+        if (first && found.isNotEmpty()) {
+            engineFound = true
+            items.values.filter { it.player }.forEach { selected.remove(it.url) }
+        }
         if (first) {
             val merged = LinkedHashMap<String, Found>()
             found.forEach { merged[it.url] = it }
@@ -126,6 +154,13 @@ class Picker(
         } else {
             found.forEach { if (it.url !in items) items[it.url] = it }
         }
+        refresh()
+    }
+
+    /** Hides addresses that turned out to be one quality of a stream already listed. */
+    fun cover(urls: List<String>) {
+        covered.addAll(urls)
+        selected.removeAll(urls.toSet())
         refresh()
     }
 
@@ -146,7 +181,7 @@ class Picker(
 
     private fun refresh() {
         shown = items.values.filter {
-            it.url !in covered && (showSmall || !it.isSmall) && when (filter) {
+            it.url !in covered && !(engineFound && it.player) && (showSmall || !it.isSmall) && when (filter) {
                 Filter.ALL -> true
                 Filter.VIDEOS -> it.kind != Kind.IMAGE
                 Filter.IMAGES -> it.kind == Kind.IMAGE
@@ -155,6 +190,9 @@ class Picker(
         filterChips.forEachIndexed { i, pill -> chip(pill, Filter.values()[i] == filter) }
         chip(smallChip, showSmall)
         words(smallChip).text = if (showSmall) "Icons on" else "Icons off"
+        words(qualityChip).text = Videos.name(quality)
+        choices.visibility = if (choosing) View.VISIBLE else View.GONE
+        choiceChips.forEachIndexed { i, pill -> chip(pill, Videos.qualities[i] == quality) }
         title.text = if (shown.size == 1) "1 item" else "${shown.size} items"
         status.text = note.ifEmpty { "${selected.size} selected" }
         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE

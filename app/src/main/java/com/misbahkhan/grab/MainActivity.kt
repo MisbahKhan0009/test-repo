@@ -1,6 +1,16 @@
 package com.misbahkhan.grab
 
 import android.Manifest
+import java.net.URL
+import java.net.HttpURLConnection
+import com.misbahkhan.grab.media.Videos
+import com.misbahkhan.grab.media.Filters
+import com.misbahkhan.grab.download.Settings
+import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewCompat
+import androidx.webkit.ScriptHandler
+import android.webkit.ServiceWorkerController
+import android.webkit.ServiceWorkerClient
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
@@ -57,6 +67,10 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
 
     private class Tab(val web: WebView) {
+        @Volatile var pageUrl = ""
+        @Volatile var hideScript = ""
+        var early: ScriptHandler? = null
+
         /** Media addresses requested by the current page. */
         val sniffed: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet<String>())
         val blocked = AtomicInteger()
@@ -91,6 +105,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         desktop = prefs.getBoolean("desktop", false)
         build()
+        blockInServiceWorkers()
         val saved = try { JSONArray(prefs.getString("tabs", "[]")) } catch (e: Exception) { JSONArray() }
         for (i in 0 until saved.length()) newTab(saved.getString(i), show = false)
         if (tabs.isEmpty()) newTab(HOME, show = false)
@@ -234,6 +249,7 @@ class MainActivity : Activity() {
 
     private fun setAdBlock(on: Boolean, fromStart: Boolean = false) {
         AdBlock.set(this, on)
+        tabs.forEach { applyEarlyScript(it) }
         tab.blocked.set(0)
         showShield()
         if (tab.home) {
@@ -243,6 +259,64 @@ class MainActivity : Activity() {
         }
         toast(if (on) "Ad block on" else "Ad block off")
     }
+
+    private fun site(url: String) = MediaUrls.baseDomain(Uri.parse(url).host ?: "")
+
+    private fun typeOf(request: WebResourceRequest): Filters.Type {
+        val accept = request.requestHeaders["Accept"] ?: ""
+        val path = request.url.path?.lowercase() ?: ""
+        return when {
+            path.endsWith(".js") -> Filters.Type.SCRIPT
+            accept.startsWith("text/html") -> Filters.Type.FRAME
+            accept.startsWith("text/css") || path.endsWith(".css") -> Filters.Type.STYLE
+            accept.startsWith("image/") || MediaUrls.kindOf(request.url.toString()) == Kind.IMAGE -> Filters.Type.IMAGE
+            path.endsWith(".woff") || path.endsWith(".woff2") || path.endsWith(".ttf") -> Filters.Type.FONT
+            MediaUrls.kindOf(request.url.toString()) == Kind.VIDEO -> Filters.Type.MEDIA
+            else -> Filters.Type.OTHER
+        }
+    }
+
+    /** Adds or removes the script that has to run before a page's own scripts. */
+    private fun applyEarlyScript(tab: Tab) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        tab.early?.remove()
+        tab.early = if (AdBlock.enabled) {
+            WebViewCompat.addDocumentStartJavaScript(tab.web, AdBlock.EARLY, setOf("*"))
+        } else null
+    }
+
+    /** Works out the page's hiding rules away from the main thread, then applies them. */
+    private fun prepareHiding(tab: Tab, url: String) {
+        tab.hideScript = ""
+        if (!AdBlock.enabled || !url.startsWith("http")) return
+        thread {
+            val script = AdBlock.hideScript(url)
+            runOnUiThread {
+                if (tab.pageUrl == url && tab in tabs) {
+                    tab.hideScript = script
+                    hide(tab)
+                }
+            }
+        }
+    }
+
+    private fun hide(tab: Tab) {
+        if (!AdBlock.enabled) return
+        // Older WebViews cannot run the early script at the start, so it runs here too.
+        tab.web.evaluateJavascript(AdBlock.EARLY, null)
+        if (tab.hideScript.isNotEmpty()) tab.web.evaluateJavascript(tab.hideScript, null)
+    }
+
+    /** Requests made by service workers skip the page's own filter, so they get one here. */
+    private fun blockInServiceWorkers() {
+        if (Build.VERSION.SDK_INT < 24) return
+        ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                if (AdBlock.blocks(request.url.toString(), request.requestHeaders["Referer"] ?: "")) empty() else null
+        })
+    }
+
+    private fun empty() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun showShield() {
         shield.setImageResource(if (AdBlock.enabled) R.drawable.i_shield_check else R.drawable.i_shield_off)
@@ -268,21 +342,33 @@ class MainActivity : Activity() {
             userAgentString = agent()
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        applyEarlyScript(tab)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Only web pages; app links such as intent:// are ignored.
                 val scheme = request.url.scheme
                 if (scheme != "http" && scheme != "https") return true
                 // Ads that take over the whole tab are stopped here.
-                return request.isForMainFrame && AdBlock.blocks(request.url.toString())
+                if (!request.isForMainFrame || !AdBlock.enabled) return false
+                val target = request.url.toString()
+                val from = view.url ?: ""
+                // A page sending itself to another site without a tap is a forced redirect.
+                val forced = Build.VERSION.SDK_INT >= 24 && !request.hasGesture() && !request.isRedirect &&
+                    from.startsWith("http") && site(from) != site(target)
+                if (AdBlock.blocksPage(target, from) || forced) {
+                    toast("Blocked a redirect to ${request.url.host}")
+                    return true
+                }
+                tab.pageUrl = target
+                return false
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val address = request.url.toString()
-                if (!request.isForMainFrame && AdBlock.blocks(address)) {
+                if (!request.isForMainFrame && AdBlock.blocks(address, tab.pageUrl, typeOf(request))) {
                     tab.blocked.incrementAndGet()
                     view.post { if (isCurrent(tab)) showShield() }
-                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                    return empty()
                 }
                 val kind = MediaUrls.kindOf(address)
                 if (kind == Kind.VIDEO || kind == Kind.STREAM) tab.sniffed.add(address)
@@ -292,6 +378,8 @@ class MainActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.sniffed.clear()
                 tab.blocked.set(0)
+                tab.pageUrl = url
+                prepareHiding(tab, url)
                 if (isCurrent(tab)) {
                     showShield()
                     showAddress(tab, url)
@@ -303,11 +391,11 @@ class MainActivity : Activity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
-                if (AdBlock.enabled) view.evaluateJavascript(AdBlock.SCRIPT, null)
+                hide(tab)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (AdBlock.enabled) view.evaluateJavascript(AdBlock.SCRIPT, null)
+                hide(tab)
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -332,7 +420,7 @@ class MainActivity : Activity() {
         web.setDownloadListener { link, userAgent, disposition, mime, _ ->
             if (link.startsWith("http")) {
                 val name = URLUtil.guessFileName(link, disposition, mime)
-                Downloads.add(listOf(Found(link, Kind.VIDEO, name)), web.url ?: link, userAgent)
+                Downloads.add(listOf(Found(link, Kind.VIDEO, name)), web.url ?: link, userAgent, 0)
                 toast("Added to downloads")
             }
         }
@@ -425,11 +513,11 @@ class MainActivity : Activity() {
         val page = source.web.url ?: return
         val userAgent = source.web.settings.userAgentString
         val view = Picker(
-            this, page, userAgent,
-            onDownload = {
-                Downloads.add(it, page, userAgent)
+            this, page, userAgent, Settings.quality(this),
+            onDownload = { chosen, quality ->
+                Downloads.add(chosen, page, userAgent, quality)
                 closeOverlay()
-                toast(if (it.size == 1) "1 item added" else "${it.size} items added")
+                toast(if (chosen.size == 1) "1 item added" else "${chosen.size} items added")
             },
             onScroll = { scrollAndRescan(source) },
             onClose = { closeOverlay() },
@@ -443,7 +531,33 @@ class MainActivity : Activity() {
     private fun collect(source: Tab, view: Picker) {
         source.web.evaluateJavascript(PageScanner.SCRIPT) { json ->
             val sniffed = synchronized(source.sniffed) { source.sniffed.toList() }
-            view.add(PageScanner.parse(json, sniffed).filterNot { AdBlock.blocks(it.url) })
+            val found = PageScanner.parse(json, sniffed)
+                .filterNot { AdBlock.enabled && AdBlock.blocks(it.url, source.pageUrl) }
+            view.add(found)
+            checkPlaylists(found, source.web.settings.userAgentString, source.pageUrl, view)
+        }
+    }
+
+    /** A master playlist and its qualities are one video, so only the master stays listed. */
+    private fun checkPlaylists(found: List<Found>, userAgent: String, page: String, view: Picker) {
+        val streams = found.filter { it.kind == Kind.STREAM && ".m3u8" in it.url }.take(20)
+        if (streams.isEmpty()) return
+        thread {
+            val parts = streams.flatMap { stream ->
+                try {
+                    val connection = URL(stream.url).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 8_000
+                    connection.readTimeout = 8_000
+                    connection.setRequestProperty("User-Agent", userAgent)
+                    connection.setRequestProperty("Referer", page)
+                    CookieManager.getInstance().getCookie(stream.url)?.let { connection.setRequestProperty("Cookie", it) }
+                    val text = connection.inputStream.bufferedReader().use { it.readText() }
+                    Videos.playlistParts(stream.url, text)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            if (parts.isNotEmpty()) runOnUiThread { view.cover(parts) }
         }
     }
 
@@ -495,7 +609,7 @@ class MainActivity : Activity() {
         val entries = info.optJSONArray("entries")
         if (entries == null) {
             val title = text(info, "title").ifEmpty { page }
-            return listOf(Found(page, Kind.PAGE, title, thumb(info), same = text(info, "url").ifEmpty { null }))
+            return listOf(Found(page, Kind.PAGE, title, thumb(info)))
         }
         return (0 until entries.length()).mapNotNull { i ->
             val entry = entries.optJSONObject(i) ?: return@mapNotNull null
@@ -519,7 +633,7 @@ class MainActivity : Activity() {
         picker = null
     }
 
-    private fun sheet(title: String, rows: List<View>) {
+    private fun sheet(title: String, rows: List<View>, animate: Boolean = true) {
         val shade = FrameLayout(this)
         shade.setBackgroundColor(Color.argb(180, 0, 0, 0))
         shade.setOnClickListener { closeOverlay() }
@@ -545,6 +659,7 @@ class MainActivity : Activity() {
             setMargins(margin, margin * 6, margin, margin)
         })
         setOverlay(shade)
+        if (!animate) return
         panel.translationY = Style.dp(this, 80).toFloat()
         panel.animate().translationY(0f).setDuration(220).setInterpolator(DecelerateInterpolator(2f)).start()
     }
@@ -645,12 +760,56 @@ class MainActivity : Activity() {
                 tabs.forEach { it.web.settings.userAgentString = agent() }
                 if (!tab.home) tab.web.reload()
             },
+            item(R.drawable.i_settings, "Settings") { showSettings() },
             item(R.drawable.i_refresh_cw, "Update yt-dlp") { updateEngine() },
             item(R.drawable.i_log_out, "Sign out of all sites") {
                 CookieManager.getInstance().removeAllCookies(null)
                 toast("Cookies cleared")
             },
         ))
+    }
+
+    private fun stepper(title: String, value: Int, onChange: (Int) -> Unit): View {
+        val row = Style.row(this)
+        row.minimumHeight = Style.dp(this, 58)
+        row.addView(Style.label(this, title, 16f), Style.weighted())
+        row.addView(Style.iconButton(this, R.drawable.i_minus, "Less: $title", Style.surfaceHigh, size = 42) {
+            onChange(value - 1)
+        })
+        val number = Style.label(this, value.toString(), 18f, Style.text, "SemiBold")
+        number.gravity = Gravity.CENTER
+        row.addView(number, LinearLayout.LayoutParams(Style.dp(this, 44), -2))
+        row.addView(Style.iconButton(this, R.drawable.i_plus, "More: $title", Style.surfaceHigh, size = 42) {
+            onChange(value + 1)
+        })
+        return row
+    }
+
+    private fun showSettings() {
+        val atOnce = stepper("Downloads at once", Settings.atOnce(this)) {
+            Settings.setAtOnce(this, it)
+            showSettings()
+        }
+        val parts = stepper("Parts per file", Settings.parts(this)) {
+            Settings.setParts(this, it)
+            showSettings()
+        }
+        val heading = Style.label(this, "Video quality", 16f)
+        val chips = Style.row(this)
+        Videos.qualities.forEach { q ->
+            val on = Settings.quality(this) == q
+            val chip = Style.pill(
+                this, Videos.name(q), fill = if (on) Style.accent else Style.surfaceHigh,
+                tint = if (on) Style.onAccent else Style.text,
+            ) {
+                Settings.setQuality(this, q)
+                showSettings()
+            }
+            chip.setPadding(0, 0, 0, 0)
+            chips.addView(chip, Style.weighted())
+            Style.gap(chip, right = 6)
+        }
+        sheet("Settings", listOf(atOnce, parts, heading, chips), animate = overlay == null)
     }
 
     private fun updateEngine() {

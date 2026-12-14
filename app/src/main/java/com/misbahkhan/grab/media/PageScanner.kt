@@ -9,10 +9,13 @@ object PageScanner {
     (function () {
       var out = [];
       function abs(u) { try { return new URL(u, document.baseURI).href; } catch (e) { return null; } }
-      function add(type, u, thumb, w, h, alt) {
+      var players = 0;
+      function add(type, u, thumb, w, h, alt, extra) {
         var a = u && abs(u);
         if (!a || a.indexOf('http') !== 0) return;
-        out.push({type: type, url: a, thumb: thumb ? abs(thumb) : null, w: w || 0, h: h || 0, alt: alt || ''});
+        var item = {type: type, url: a, thumb: thumb ? abs(thumb) : null, w: w || 0, h: h || 0, alt: alt || ''};
+        for (var k in extra || {}) item[k] = extra[k];
+        out.push(item);
       }
       var imageLink = /\.(jpe?g|png|gif|webp|avif|bmp)(\?|#|$)/i;
       var videoLink = /\.(mp4|webm|mkv|mov|m4v|m3u8|mpd)(\?|#|$)/i;
@@ -33,8 +36,13 @@ object PageScanner {
                     w: full ? 0 : img.naturalWidth, h: full ? 0 : img.naturalHeight, alt: img.alt || ''});
         });
         doc.querySelectorAll('video').forEach(function (v) {
-          add('video', v.currentSrc || v.src, v.poster, v.videoWidth, v.videoHeight);
-          v.querySelectorAll('source[src]').forEach(function (s) { add('video', s.src, v.poster); });
+          var group = ++players;
+          add('video', v.currentSrc || v.src, v.poster, v.videoWidth, v.videoHeight, '', {group: group});
+          v.querySelectorAll('source[src]').forEach(function (s) {
+            var label = s.getAttribute('res') || s.getAttribute('label') || s.getAttribute('data-res') ||
+                        s.getAttribute('size') || s.getAttribute('title') || '';
+            add('video', s.src, v.poster, 0, 0, '', {group: group, label: label});
+          });
         });
         doc.querySelectorAll('a[href]').forEach(function (a) {
           if (videoLink.test(a.href)) add('video', a.href, null, 0, 0, a.textContent.trim().slice(0, 80));
@@ -68,11 +76,14 @@ object PageScanner {
     })()
     """.trimIndent()
 
+    private class Clip(
+        val url: String, val title: String, val thumb: String?, val height: Int,
+        val player: Int, val fromPage: Boolean,
+    )
+
     fun parse(json: String?, sniffed: Collection<String>): List<Found> {
-        val result = LinkedHashMap<String, Found>()
-        fun put(f: Found) {
-            if (!result.containsKey(f.url)) result[f.url] = f
-        }
+        val images = LinkedHashMap<String, Found>()
+        val clips = ArrayList<Clip>()
         val array = try {
             JSONArray(json ?: "[]")
         } catch (e: Exception) {
@@ -86,8 +97,14 @@ object PageScanner {
             val height = o.optInt("h")
             if (o.optString("type") == "video") {
                 val url = text("url")
-                val kind = if (MediaUrls.kindOf(url) == Kind.STREAM) Kind.STREAM else Kind.VIDEO
-                put(Found(url, kind, text("alt").ifEmpty { MediaUrls.baseName(url) }, thumb, null, width, height))
+                val named = Videos.heightIn(text("label")).takeIf { it > 0 } ?: Videos.heightIn(url)
+                val group = o.optInt("group")
+                clips.add(
+                    Clip(
+                        url, text("alt"), thumb, named.takeIf { it > 0 } ?: minOf(width, height),
+                        group, group > 0,
+                    )
+                )
                 continue
             }
             var best = text("url")
@@ -99,20 +116,46 @@ object PageScanner {
             }
             if (!best.startsWith("http")) continue
             val full = MediaUrls.fullSize(best)
-            put(
-                Found(
+            if (full !in images) {
+                images[full] = Found(
                     full, Kind.IMAGE, text("alt").ifEmpty { MediaUrls.baseName(best) }, thumb ?: best,
                     if (full != best) best else null, width, height,
                 )
-            )
+            }
         }
         for (url in sniffed) {
-            val kind = MediaUrls.kindOf(url) ?: continue
+            val kind = MediaUrls.kindOf(url)
             // Images seen on the network are mostly interface art, the page scan covers the real ones.
-            if (kind == Kind.IMAGE) continue
-            put(Found(url, kind, MediaUrls.baseName(url)))
+            if (kind == Kind.VIDEO || kind == Kind.STREAM) {
+                clips.add(Clip(url, "", null, Videos.heightIn(url), 0, true))
+            }
         }
-        return result.values.toList()
+        return videos(clips) + images.values
+    }
+
+    /** One entry for each video, however many qualities or copies were seen. */
+    private fun videos(clips: List<Clip>): List<Found> {
+        val groups = ArrayList<MutableList<Clip>>()
+        val byPlayer = HashMap<Int, MutableList<Clip>>()
+        val byFamily = HashMap<String, MutableList<Clip>>()
+        for (clip in clips) {
+            val family = Videos.family(clip.url)
+            val group = byFamily[family] ?: (if (clip.player > 0) byPlayer[clip.player] else null)
+                ?: ArrayList<Clip>().also { groups.add(it) }
+            group.add(clip)
+            byFamily[family] = group
+            if (clip.player > 0) byPlayer[clip.player] = group
+        }
+        return groups.map { group ->
+            val variants = group.map { Variant(it.url, it.height) }.distinctBy { it.url }
+            val main = Videos.pick(variants, 720) { it.height }.url
+            val title = group.firstOrNull { it.title.isNotEmpty() }?.title ?: MediaUrls.baseName(main)
+            val kind = if (MediaUrls.kindOf(main) == Kind.STREAM) Kind.STREAM else Kind.VIDEO
+            Found(
+                main, kind, title, group.firstNotNullOfOrNull { it.thumb },
+                variants = variants, player = group.any { it.fromPage },
+            )
+        }
     }
 
     private fun resolve(base: String, relative: String): String = try {

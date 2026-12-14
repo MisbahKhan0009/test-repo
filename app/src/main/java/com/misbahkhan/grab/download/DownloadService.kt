@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import com.misbahkhan.grab.DownloadsActivity
 import com.misbahkhan.grab.R
+import com.misbahkhan.grab.media.Videos
 
 /** Keeps the process alive while the queue has work. */
 class DownloadService : Service() {
@@ -63,6 +64,7 @@ class DownloadService : Service() {
         val count = Downloads.activeCount
         return builder.setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(if (count == 1) "1 download running" else "$count downloads running")
+            .setContentText(Downloads.speed.takeIf { it > 0 }?.let { Videos.speedText(it) } ?: "")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

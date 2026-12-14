@@ -16,6 +16,7 @@ import android.widget.Toast
 import com.misbahkhan.grab.download.Downloads
 import com.misbahkhan.grab.download.Status
 import com.misbahkhan.grab.download.Task
+import com.misbahkhan.grab.media.Videos
 import com.misbahkhan.grab.ui.GrainBackground
 import com.misbahkhan.grab.ui.Style
 import java.io.File
@@ -120,7 +121,8 @@ class DownloadsActivity : Activity() {
             words.addView(Style.label(context, task.title, 16f, Style.text, "Medium"), Style.fill())
             val state = when (task.status) {
                 Status.QUEUED -> "Waiting"
-                Status.RUNNING -> "Downloading, ${task.progress}%"
+                Status.RUNNING -> "Downloading, ${task.progress}%" +
+                    if (task.speed > 0) " at ${Videos.speedText(task.speed)}" else ""
                 Status.PAUSED -> "Paused at ${task.progress}%"
                 Status.DONE -> "Saved in Download/Grab"
                 Status.FAILED -> "Failed: ${task.message}"

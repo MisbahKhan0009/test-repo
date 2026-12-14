@@ -12,21 +12,26 @@ import org.json.JSONArray
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** The queue. Two downloads run at once, the list survives an app restart. */
 object Downloads {
     val tasks = CopyOnWriteArrayList<Task>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val running = HashMap<String, Future<*>>()
-    private val pool = Executors.newFixedThreadPool(2)
+    private val pool = ThreadPoolExecutor(
+        Settings.DEFAULT_AT_ONCE, Settings.DEFAULT_AT_ONCE, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
+    )
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
     private var store: File? = null
 
     fun load(context: Context) {
         app = context.applicationContext
+        setAtOnce(Settings.atOnce(app))
         val file = File(app.filesDir, "downloads.json")
         store = file
         try {
@@ -41,15 +46,30 @@ object Downloads {
         }
     }
 
+    /** How many downloads run together. Applies to the queue straight away. */
+    fun setAtOnce(n: Int) {
+        // The maximum may never be under the core size, so the order depends on the direction.
+        if (n > pool.maximumPoolSize) {
+            pool.maximumPoolSize = n
+            pool.corePoolSize = n
+        } else {
+            pool.corePoolSize = n
+            pool.maximumPoolSize = n
+        }
+    }
+
+    val speed: Long get() = tasks.filter { it.status == Status.RUNNING }.sumOf { it.speed }
+
     fun observe(listener: () -> Unit) = listeners.add(listener)
     fun forget(listener: () -> Unit) = listeners.remove(listener)
 
     val activeCount: Int get() = tasks.count { it.status == Status.QUEUED || it.status == Status.RUNNING }
 
-    fun add(items: List<Found>, pageUrl: String, userAgent: String) {
+    fun add(items: List<Found>, pageUrl: String, userAgent: String, quality: Int) {
         val added = items.map {
             val engine = it.kind == Kind.PAGE || it.kind == Kind.STREAM
-            Task(UUID.randomUUID().toString(), it.url, it.fallback, it.title, pageUrl, userAgent, engine)
+            val url = it.urlFor(quality)
+            Task(UUID.randomUUID().toString(), url, it.fallback, it.title, pageUrl, userAgent, engine, quality)
         }
         tasks.addAll(0, added)
         added.forEach { submit(it) }
@@ -82,7 +102,11 @@ object Downloads {
 
     private fun stop(task: Task) {
         synchronized(running) { running.remove(task.id)?.cancel(true) }
-        if (task.engine) YoutubeDL.getInstance().destroyProcessById(task.id)
+        task.speed = 0
+        if (task.engine) {
+            YoutubeDL.getInstance().destroyProcessById(task.id)
+            Runner.killHelpers(task)
+        }
     }
 
     private fun submit(task: Task) {
@@ -106,6 +130,7 @@ object Downloads {
                         task.message = readable(e)
                     }
                 }
+                task.speed = 0
                 changed()
             }
         }
