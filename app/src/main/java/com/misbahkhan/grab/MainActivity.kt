@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -14,7 +15,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -27,6 +28,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -38,7 +43,9 @@ import com.misbahkhan.grab.media.MediaUrls
 import com.misbahkhan.grab.media.PageScanner
 import com.misbahkhan.grab.ui.GrainBackground
 import com.misbahkhan.grab.ui.Picker
+import com.misbahkhan.grab.ui.StartPage
 import com.misbahkhan.grab.ui.Style
+import com.misbahkhan.grab.ui.Toggle
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
@@ -52,6 +59,8 @@ class MainActivity : Activity() {
     private class Tab(val web: WebView) {
         /** Media addresses requested by the current page. */
         val sniffed: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet<String>())
+        val blocked = AtomicInteger()
+        @Volatile var home = false
     }
 
     private val tabs = ArrayList<Tab>()
@@ -62,8 +71,12 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var holder: FrameLayout
     private lateinit var address: EditText
-    private lateinit var tabsButton: android.widget.TextView
-    private lateinit var downloadsButton: android.widget.TextView
+    private lateinit var tabsButton: TextView
+    private lateinit var downloadsBadge: TextView
+    private lateinit var shield: ImageView
+    private lateinit var shieldCount: TextView
+    private lateinit var loading: View
+    private lateinit var start: StartPage
 
     private var overlay: View? = null
     private var picker: Picker? = null
@@ -104,22 +117,27 @@ class MainActivity : Activity() {
     private fun build() {
         root = FrameLayout(this)
         val page = Style.column(this)
-        page.background = GrainBackground()
+        page.setBackgroundColor(Color.BLACK)
+        val pad = Style.dp(this, 10)
 
         val top = Style.row(this)
-        val pad = Style.dp(this, 8)
-        top.setPadding(pad, pad, pad, pad)
+        top.setPadding(pad, pad, pad, Style.dp(this, 8))
+        top.addView(Style.iconButton(this, R.drawable.i_house, "Home") { load(HOME) })
+
+        val field = Style.row(this)
+        field.background = Style.box(this, Style.surfaceHigh, 24)
         address = EditText(this).apply {
-            hint = "Search or type an address"
+            hint = "Search Google"
             setHintTextColor(Style.dim)
             setTextColor(Style.text)
             textSize = 15f
+            typeface = Style.font(context)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
-            background = Style.box(context, Style.surface)
-            setPadding(Style.dp(context, 14), 0, Style.dp(context, 14), 0)
-            minHeight = Style.dp(context, 44)
+            background = null
+            highlightColor = 0x66FF7A59
+            setPadding(Style.dp(context, 18), 0, Style.dp(context, 4), 0)
             setSelectAllOnFocus(true)
             setOnEditorActionListener { _, action, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -129,38 +147,109 @@ class MainActivity : Activity() {
                 } else false
             }
         }
-        top.addView(address, Style.weighted())
-        val reload = Style.button(this, "↻") { tab.web.reload() }
-        top.addView(reload)
-        Style.gap(reload, left = 6)
+        field.addView(address, Style.weighted(height = Style.dp(this, 46)))
+        field.addView(Style.iconButton(this, R.drawable.i_rotate_cw, "Reload", size = 46) { tab.web.reload() })
+        top.addView(field, Style.weighted())
+        Style.gap(field, left = 4, right = 4)
+
+        val guard = FrameLayout(this)
+        shield = Style.iconButton(this, R.drawable.i_shield_check, "Ad block") { setAdBlock(!AdBlock.enabled) }
+        guard.addView(shield, FrameLayout.LayoutParams(Style.dp(this, 46), Style.dp(this, 46)))
+        shieldCount = badge()
+        guard.addView(shieldCount, FrameLayout.LayoutParams(-2, Style.dp(this, 17), Gravity.TOP or Gravity.END))
+        top.addView(guard)
         page.addView(top)
+
+        val track = FrameLayout(this)
+        loading = View(this)
+        loading.setBackgroundColor(Style.accent)
+        loading.pivotX = 0f
+        loading.visibility = View.INVISIBLE
+        track.addView(loading, FrameLayout.LayoutParams(-1, -1))
+        page.addView(track, Style.fill(Style.dp(this, 2)))
 
         holder = FrameLayout(this)
         page.addView(holder, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val bar = Style.row(this)
-        bar.setPadding(pad, pad, pad, pad)
-        val back = Style.button(this, "‹") { if (tab.web.canGoBack()) tab.web.goBack() }
-        val forward = Style.button(this, "›") { if (tab.web.canGoForward()) tab.web.goForward() }
-        tabsButton = Style.button(this, "1") { showTabs() }
-        val grab = Style.button(this, "Download", filled = true) { scan() }
-        downloadsButton = Style.button(this, "↓") {
-            startActivity(Intent(this, DownloadsActivity::class.java))
+        val dock = Style.row(this)
+        dock.background = Style.box(this, Style.surface, 34)
+        val inner = Style.dp(this, 7)
+        dock.setPadding(inner, inner, inner, inner)
+        dock.addView(Style.iconButton(this, R.drawable.i_arrow_left, "Back", size = 44) { goBack() })
+        dock.addView(Style.iconButton(this, R.drawable.i_arrow_right, "Forward", size = 44) {
+            if (tab.web.canGoForward()) tab.web.goForward()
+        })
+        val grab = Style.pill(this, "Download", R.drawable.i_download, Style.accent, Style.onAccent) { scan() }
+        dock.addView(grab, Style.weighted(height = Style.dp(this, 50)))
+        Style.gap(grab, left = 4, right = 4)
+
+        tabsButton = Style.label(this, "1", 13f, Style.text, "SemiBold")
+        tabsButton.gravity = Gravity.CENTER
+        tabsButton.background = Style.box(this, Color.TRANSPARENT, 7).apply {
+            setStroke(Style.dp(this@MainActivity, 2), Style.text)
         }
-        val menu = Style.button(this, "⋯") { showMenu() }
-        listOf(back, forward, tabsButton).forEach {
-            bar.addView(it)
-            Style.gap(it, right = 6)
-        }
-        bar.addView(grab, Style.weighted())
-        listOf(downloadsButton, menu).forEach {
-            bar.addView(it)
-            Style.gap(it, left = 6)
-        }
-        page.addView(bar)
+        val tabsTarget = FrameLayout(this)
+        tabsTarget.contentDescription = "Tabs"
+        tabsTarget.addView(tabsButton, FrameLayout.LayoutParams(Style.dp(this, 23), Style.dp(this, 23), Gravity.CENTER))
+        Style.pressable(tabsTarget) { showTabs() }
+        dock.addView(tabsTarget, LinearLayout.LayoutParams(Style.dp(this, 42), Style.dp(this, 44)))
+
+        val saved = FrameLayout(this)
+        saved.addView(
+            Style.iconButton(this, R.drawable.i_folder_down, "Downloads", size = 44) {
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            },
+            FrameLayout.LayoutParams(Style.dp(this, 42), Style.dp(this, 44)),
+        )
+        downloadsBadge = badge()
+        saved.addView(downloadsBadge, FrameLayout.LayoutParams(-2, Style.dp(this, 17), Gravity.TOP or Gravity.END))
+        dock.addView(saved)
+        dock.addView(Style.iconButton(this, R.drawable.i_ellipsis, "Menu", size = 42) { showMenu() })
+
+        page.addView(dock, Style.fill())
+        Style.gap(dock, left = 8, top = 8, right = 8, bottom = 8)
+
+        start = StartPage(
+            this,
+            onSearch = {
+                address.requestFocus()
+                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(address, InputMethodManager.SHOW_IMPLICIT)
+            },
+            onOpen = { load(it) },
+            onAdBlock = { setAdBlock(it, fromStart = true) },
+        )
 
         root.addView(page)
         setContentView(root)
+    }
+
+    private fun badge() = Style.label(this, "", 10f, Style.onAccent, "Bold").apply {
+        gravity = Gravity.CENTER
+        background = Style.box(context, Style.accent, 9)
+        minWidth = Style.dp(context, 17)
+        setPadding(Style.dp(context, 4), 0, Style.dp(context, 4), 0)
+        visibility = View.GONE
+    }
+
+    private fun setAdBlock(on: Boolean, fromStart: Boolean = false) {
+        AdBlock.set(this, on)
+        tab.blocked.set(0)
+        showShield()
+        if (tab.home) {
+            if (!fromStart) start.show(bookmarks())
+        } else {
+            tab.web.reload()
+        }
+        toast(if (on) "Ad block on" else "Ad block off")
+    }
+
+    private fun showShield() {
+        shield.setImageResource(if (AdBlock.enabled) R.drawable.i_shield_check else R.drawable.i_shield_off)
+        shield.imageTintList = ColorStateList.valueOf(if (AdBlock.enabled) Style.accent else Style.dim)
+        val count = if (tabs.isEmpty()) 0 else tab.blocked.get()
+        shieldCount.visibility = if (AdBlock.enabled && count > 0 && !tab.home) View.VISIBLE else View.GONE
+        shieldCount.text = if (count > 99) "99+" else count.toString()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -175,7 +264,7 @@ class MainActivity : Activity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            if (mobileAgent.isEmpty()) mobileAgent = userAgentString.replace("; wv", "")
+            if (mobileAgent.isEmpty()) mobileAgent = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
             userAgentString = agent()
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -183,11 +272,18 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Only web pages; app links such as intent:// are ignored.
                 val scheme = request.url.scheme
-                return scheme != "http" && scheme != "https"
+                if (scheme != "http" && scheme != "https") return true
+                // Ads that take over the whole tab are stopped here.
+                return request.isForMainFrame && AdBlock.blocks(request.url.toString())
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val address = request.url.toString()
+                if (!request.isForMainFrame && AdBlock.blocks(address)) {
+                    tab.blocked.incrementAndGet()
+                    view.post { if (isCurrent(tab)) showShield() }
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
                 val kind = MediaUrls.kindOf(address)
                 if (kind == Kind.VIDEO || kind == Kind.STREAM) tab.sniffed.add(address)
                 return null
@@ -195,14 +291,32 @@ class MainActivity : Activity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab.sniffed.clear()
-                if (isCurrent(tab) && !address.hasFocus()) address.setText(url)
+                tab.blocked.set(0)
+                if (isCurrent(tab)) {
+                    showShield()
+                    showAddress(tab, url)
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                if (isCurrent(tab) && !address.hasFocus()) address.setText(url)
+                if (isCurrent(tab)) showAddress(tab, url)
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                if (AdBlock.enabled) view.evaluateJavascript(AdBlock.SCRIPT, null)
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (AdBlock.enabled) view.evaluateJavascript(AdBlock.SCRIPT, null)
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, progress: Int) {
+                if (!isCurrent(tab)) return
+                loading.visibility = if (progress < 100 && !tab.home) View.VISIBLE else View.INVISIBLE
+                loading.scaleX = progress / 100f
+            }
+
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 fullScreen = view
                 view.setBackgroundColor(Color.BLACK)
@@ -223,7 +337,7 @@ class MainActivity : Activity() {
             }
         }
         tabs.add(tab)
-        web.loadUrl(url)
+        if (url == HOME || url == OLD_HOME) tab.home = true else web.loadUrl(url)
         if (show) show(tabs.size - 1) else tabsButton.text = tabs.size.toString()
     }
 
@@ -234,13 +348,50 @@ class MainActivity : Activity() {
 
     private fun isCurrent(tab: Tab) = tabs.getOrNull(current) === tab
 
+    private fun showAddress(tab: Tab, url: String) {
+        if (tab.home) return
+        if (!address.hasFocus()) address.setText(url)
+    }
+
     private fun show(index: Int) {
         current = index
         holder.removeAllViews()
-        holder.addView(tab.web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (tab.home) {
+            start.show(bookmarks())
+            holder.addView(start)
+        } else {
+            holder.addView(tab.web, FrameLayout.LayoutParams(-1, -1))
+        }
+        loading.visibility = View.INVISIBLE
         address.clearFocus()
-        address.setText(tab.web.url ?: "")
+        address.setText(if (tab.home) "" else tab.web.url ?: "")
         tabsButton.text = tabs.size.toString()
+        showShield()
+    }
+
+    /** Opens an address, or the start page, in the current tab. */
+    private fun load(url: String) {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(address.windowToken, 0)
+        address.clearFocus()
+        if (url == HOME) {
+            tab.web.stopLoading()
+            tab.web.onPause()
+            tab.home = true
+        } else {
+            tab.home = false
+            tab.web.onResume()
+            tab.web.loadUrl(url)
+        }
+        show(current)
+        if (url != HOME) address.setText(url)
+    }
+
+    /** Back through the page history, then to the start page. False when there is nowhere to go. */
+    private fun goBack(): Boolean {
+        if (tab.home) return false
+        if (tab.web.canGoBack()) tab.web.goBack() else load(HOME)
+        return true
     }
 
     private fun closeTab(index: Int) {
@@ -254,21 +405,23 @@ class MainActivity : Activity() {
     private fun open(input: String) {
         val text = input.trim()
         if (text.isEmpty()) return
-        val url = when {
-            text.startsWith("http://") || text.startsWith("https://") -> text
-            ' ' !in text && '.' in text -> "https://$text"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(text)
-        }
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
-            .hideSoftInputFromWindow(address.windowToken, 0)
-        address.clearFocus()
-        tab.web.loadUrl(url)
+        load(
+            when {
+                text.startsWith("http://") || text.startsWith("https://") -> text
+                ' ' !in text && '.' in text -> "https://$text"
+                else -> "https://www.google.com/search?q=" + Uri.encode(text)
+            }
+        )
     }
 
     // Finding media
 
     private fun scan() {
         val source = tab
+        if (source.home) {
+            toast("Open a page first, then press Download")
+            return
+        }
         val page = source.web.url ?: return
         val userAgent = source.web.settings.userAgentString
         val view = Picker(
@@ -290,7 +443,7 @@ class MainActivity : Activity() {
     private fun collect(source: Tab, view: Picker) {
         source.web.evaluateJavascript(PageScanner.SCRIPT) { json ->
             val sniffed = synchronized(source.sniffed) { source.sniffed.toList() }
-            view.add(PageScanner.parse(json, sniffed))
+            view.add(PageScanner.parse(json, sniffed).filterNot { AdBlock.blocks(it.url) })
         }
     }
 
@@ -367,49 +520,69 @@ class MainActivity : Activity() {
 
     private fun sheet(title: String, rows: List<View>) {
         val shade = FrameLayout(this)
-        shade.setBackgroundColor(Color.argb(170, 0, 0, 0))
+        shade.setBackgroundColor(Color.argb(180, 0, 0, 0))
         shade.setOnClickListener { closeOverlay() }
         val panel = Style.column(this)
-        panel.background = Style.box(this, Style.surface, 20)
+        panel.background = Style.box(this, Style.surface, 30)
         panel.isClickable = true
-        val pad = Style.dp(this, 14)
+        val pad = Style.dp(this, 18)
         panel.setPadding(pad, pad, pad, pad)
-        panel.addView(Style.label(this, title, 18f))
+        panel.addView(Style.label(this, title, 24f, Style.text, "Bold"))
         val list = Style.column(this)
         rows.forEach {
-            list.addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            Style.gap(it, top = 8)
+            list.addView(it, Style.fill())
+            Style.gap(it, top = 6)
         }
-        panel.addView(ScrollView(this).apply { addView(list) })
-        shade.addView(panel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
-        ))
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
+        }
+        panel.addView(scroll, Style.fill())
+        Style.gap(scroll, top = 10)
+        val margin = Style.dp(this, 8)
+        shade.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            setMargins(margin, margin * 6, margin, margin)
+        })
         setOverlay(shade)
+        panel.translationY = Style.dp(this, 80).toFloat()
+        panel.animate().translationY(0f).setDuration(220).setInterpolator(DecelerateInterpolator(2f)).start()
     }
 
-    private fun entry(title: String, onRemove: () -> Unit, onOpen: () -> Unit): View {
+    private fun line(icon: Int, title: String, onClick: () -> Unit): LinearLayout {
         val row = Style.row(this)
-        val name = Style.button(this, title) { onOpen() }
-        name.gravity = Gravity.CENTER_VERTICAL
+        row.minimumHeight = Style.dp(this, 54)
+        row.contentDescription = title
+        row.addView(Style.icon(this, icon, Style.accent))
+        val name = Style.label(this, title, 16f)
+        name.isSingleLine = true
         row.addView(name, Style.weighted())
-        val remove = Style.button(this, "✕") { onRemove() }
-        row.addView(remove)
-        Style.gap(remove, left = 6)
+        Style.gap(name, left = 16)
+        Style.pressable(row, onClick)
+        return row
+    }
+
+    private fun entry(icon: Int, title: String, onRemove: () -> Unit, onOpen: () -> Unit): View {
+        val row = line(icon, title, onOpen)
+        row.addView(Style.iconButton(this, R.drawable.i_x, "Remove", size = 42) { onRemove() })
         return row
     }
 
     private fun showTabs() {
         val rows = tabs.mapIndexed { i, t ->
-            val title = t.web.title?.takeIf { it.isNotBlank() } ?: t.web.url ?: "New tab"
-            entry((if (i == current) "• " else "") + title, onRemove = { closeTab(i); showTabs() }) {
+            val title = if (t.home) "Start page" else t.web.title?.takeIf { it.isNotBlank() } ?: t.web.url ?: "New tab"
+            val row = entry(R.drawable.i_layers, title, onRemove = { closeTab(i); showTabs() }) {
                 show(i)
                 closeOverlay()
             }
+            if (i == current) row.background = Style.box(this, Style.surfaceHigh, 18)
+            row.setPadding(Style.dp(this, 12), 0, 0, 0)
+            row
         }
-        sheet("Tabs", rows + Style.button(this, "New tab", filled = true) {
+        val new = Style.pill(this, "New tab", R.drawable.i_plus, Style.accent, Style.onAccent) {
             closeOverlay()
             newTab(HOME)
-        })
+        }
+        sheet("Tabs", rows + new)
     }
 
     private fun bookmarks(): MutableList<Pair<String, String>> {
@@ -426,38 +599,53 @@ class MainActivity : Activity() {
     private fun showBookmarks() {
         val list = bookmarks()
         val rows = list.mapIndexed { i, mark ->
-            entry(mark.first, onRemove = {
+            entry(R.drawable.i_bookmark, mark.first, onRemove = {
                 list.removeAt(i)
                 saveBookmarks(list)
+                if (tab.home) start.show(list)
                 showBookmarks()
             }) {
                 closeOverlay()
-                tab.web.loadUrl(mark.second)
+                load(mark.second)
             }
         }
-        sheet("Bookmarks", rows.ifEmpty { listOf(Style.label(this, "No bookmarks yet", 14f, Style.dim)) })
+        sheet("Bookmarks", rows.ifEmpty { listOf(Style.label(this, "No bookmarks yet", 15f, Style.dim)) })
     }
 
     private fun showMenu() {
-        fun item(title: String, action: () -> Unit) = Style.button(this, title) {
+        fun item(icon: Int, title: String, action: () -> Unit) = line(icon, title) {
             closeOverlay()
             action()
         }
+        val toggle = Toggle(this, AdBlock.enabled)
+        val ads = line(if (AdBlock.enabled) R.drawable.i_shield_check else R.drawable.i_shield_off, "Block ads") {
+            closeOverlay()
+            setAdBlock(!AdBlock.enabled)
+        }
+        ads.addView(toggle)
         sheet("Menu", listOf(
-            item("Bookmark this page") {
-                val url = tab.web.url ?: return@item
-                saveBookmarks(bookmarks().filter { it.second != url } + ((tab.web.title ?: url) to url))
-                toast("Bookmarked")
+            ads,
+            item(R.drawable.i_star, "Bookmark this page") {
+                val url = tab.web.url
+                if (tab.home || url == null) {
+                    toast("Open a page first")
+                } else {
+                    saveBookmarks(bookmarks().filter { it.second != url } + ((tab.web.title ?: url) to url))
+                    toast("Bookmarked")
+                }
             },
-            item("Bookmarks") { showBookmarks() },
-            item(if (desktop) "Mobile site" else "Desktop site") {
+            item(R.drawable.i_bookmark, "Bookmarks") { showBookmarks() },
+            item(
+                if (desktop) R.drawable.i_smartphone else R.drawable.i_monitor,
+                if (desktop) "Mobile site" else "Desktop site",
+            ) {
                 desktop = !desktop
                 prefs.edit().putBoolean("desktop", desktop).apply()
                 tabs.forEach { it.web.settings.userAgentString = agent() }
-                tab.web.reload()
+                if (!tab.home) tab.web.reload()
             },
-            item("Update yt-dlp") { updateEngine() },
-            item("Sign out of all sites") {
+            item(R.drawable.i_refresh_cw, "Update yt-dlp") { updateEngine() },
+            item(R.drawable.i_log_out, "Sign out of all sites") {
                 CookieManager.getInstance().removeAllCookies(null)
                 toast("Cookies cleared")
             },
@@ -483,7 +671,8 @@ class MainActivity : Activity() {
 
     private fun showDownloadCount() {
         val count = Downloads.activeCount
-        downloadsButton.text = if (count == 0) "↓" else "↓ $count"
+        downloadsBadge.visibility = if (count == 0) View.GONE else View.VISIBLE
+        downloadsBadge.text = count.toString()
     }
 
     private fun askPermissions() {
@@ -503,7 +692,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         Downloads.forget(downloadsChanged)
         val urls = JSONArray()
-        tabs.forEach { urls.put(it.web.url ?: HOME) }
+        tabs.forEach { urls.put(if (it.home) HOME else it.web.url ?: HOME) }
         prefs.edit().putString("tabs", urls.toString()).putInt("current", current).apply()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -520,13 +709,15 @@ class MainActivity : Activity() {
         when {
             fullScreen != null -> tab.web.webChromeClient?.onHideCustomView()
             overlay != null -> closeOverlay()
-            tab.web.canGoBack() -> tab.web.goBack()
+            goBack() -> Unit
             tabs.size > 1 -> closeTab(current)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
     private companion object {
-        const val HOME = "https://duckduckgo.com/"
+        const val HOME = "grab:home"
+        /** Start address of version 0.1, saved in the tab list. */
+        const val OLD_HOME = "https://duckduckgo.com/"
     }
 }

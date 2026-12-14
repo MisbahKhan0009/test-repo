@@ -12,6 +12,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Downloads.load(this)
+        AdBlock.load(this)
         // First launch unpacks Python and ffmpeg, which takes a few seconds.
         thread(name = "engine-init") {
             try {

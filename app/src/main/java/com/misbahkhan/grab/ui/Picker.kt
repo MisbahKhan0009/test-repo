@@ -2,6 +2,8 @@ package com.misbahkhan.grab.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +13,7 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.misbahkhan.grab.R
 import com.misbahkhan.grab.media.Found
 import com.misbahkhan.grab.media.Kind
 
@@ -26,54 +29,69 @@ class Picker(
 
     private enum class Filter(val label: String) { ALL("All"), VIDEOS("Videos"), IMAGES("Images") }
 
+    // Every property the screen reads while drawing is declared above init.
     private val items = LinkedHashMap<String, Found>()
     private val selected = LinkedHashSet<String>()
     private var shown = emptyList<Found>()
     private var filter = Filter.ALL
     private var showSmall = false
 
-    private val status = Style.label(context, "", 13f, Style.dim)
-    private val filterButtons = Filter.values().map { f ->
-        Style.button(context, f.label) { filter = f; refresh() }
+    var note = ""
+        set(value) {
+            field = value
+            refresh()
+        }
+
+    private val title = Style.label(context, "", 28f, Style.text, "Bold")
+    private val status = Style.label(context, "", 14f, Style.dim)
+    private val filterChips = Filter.values().map { f ->
+        Style.pill(context, f.label) { filter = f; refresh() }
     }
-    private val smallButton = Style.button(context, "Small: hidden") { showSmall = !showSmall; refresh() }
-    private val selectButton = Style.button(context, "Select all") { toggleAll() }
-    private val downloadButton = Style.button(context, "Download", filled = true) {
+    private val smallChip = Style.pill(context, "Icons off") { showSmall = !showSmall; refresh() }
+    private val selectButton = Style.pill(context, "Select all") { toggleAll() }
+    private val downloadButton = Style.pill(context, "Download", R.drawable.i_download, Style.accent, Style.onAccent) {
         val chosen = items.values.filter { it.url in selected }
         if (chosen.isNotEmpty()) onDownload(chosen)
     }
+    private val empty = Style.label(context, "Nothing found yet", 16f, Style.dim)
     private val adapter = Cells()
 
     init {
         orientation = VERTICAL
         background = GrainBackground()
         isClickable = true
-        val pad = Style.dp(context, 12)
+        val pad = Style.dp(context, 14)
         setPadding(pad, pad, pad, pad)
 
         val top = Style.row(context)
-        top.addView(Style.label(context, "Found on this page", 20f), Style.weighted())
-        top.addView(Style.button(context, "Scroll for more") { onScroll() })
-        top.addView(Style.button(context, "Close") { onClose() })
-        Style.gap(top.getChildAt(2), left = 8)
-        addView(top)
+        val words = Style.column(context)
+        words.addView(title)
+        words.addView(status, Style.fill())
+        Style.gap(status, top = 6)
+        top.addView(words, Style.weighted())
+        top.addView(Style.iconButton(context, R.drawable.i_chevrons_down, "Scroll for more", Style.surfaceHigh) { onScroll() })
+        val close = Style.iconButton(context, R.drawable.i_x, "Close", Style.surfaceHigh) { onClose() }
+        top.addView(close)
+        Style.gap(close, left = 8)
+        addView(top, Style.fill())
 
-        val filters = Style.row(context)
-        (filterButtons + smallButton).forEach {
-            filters.addView(it, Style.weighted())
+        val chips = Style.row(context)
+        filterChips.forEach {
+            chips.addView(it, Style.weighted(height = Style.dp(context, 42), weight = 1f))
+            it.minimumHeight = Style.dp(context, 42)
             Style.gap(it, right = 6)
         }
-        addView(filters)
-        Style.gap(filters, top = 10)
-
-        addView(status)
-        Style.gap(status, top = 8, bottom = 8)
+        chips.addView(smallChip, Style.weighted(height = Style.dp(context, 42), weight = 1.3f))
+        smallChip.minimumHeight = Style.dp(context, 42)
+        addView(chips, Style.fill())
+        Style.gap(chips, top = 14, bottom = 12)
 
         val grid = GridView(context).apply {
-            numColumns = 3
-            horizontalSpacing = Style.dp(context, 6)
-            verticalSpacing = Style.dp(context, 6)
-            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            numColumns = 2
+            horizontalSpacing = Style.dp(context, 8)
+            verticalSpacing = Style.dp(context, 8)
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
             adapter = this@Picker.adapter
             setOnItemClickListener { _, _, position, _ ->
                 val url = shown[position].url
@@ -81,14 +99,18 @@ class Picker(
                 refresh()
             }
         }
-        addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val middle = FrameLayout(context)
+        middle.addView(grid)
+        empty.gravity = Gravity.CENTER
+        middle.addView(empty, FrameLayout.LayoutParams(-1, -1))
+        addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bottom = Style.row(context)
-        bottom.addView(selectButton, Style.weighted())
-        bottom.addView(downloadButton, Style.weighted(weight = 1.6f))
+        bottom.addView(selectButton, Style.weighted(height = Style.dp(context, 54)))
+        bottom.addView(downloadButton, Style.weighted(height = Style.dp(context, 54), weight = 1.5f))
         Style.gap(downloadButton, left = 8)
-        addView(bottom)
-        Style.gap(bottom, top = 8)
+        addView(bottom, Style.fill())
+        Style.gap(bottom, top = 12)
         refresh()
     }
 
@@ -105,16 +127,19 @@ class Picker(
         refresh()
     }
 
-    var note = ""
-        set(value) {
-            field = value
-            refresh()
-        }
-
     private fun toggleAll() {
         val urls = shown.map { it.url }
         if (selected.containsAll(urls)) selected.removeAll(urls.toSet()) else selected.addAll(urls)
         refresh()
+    }
+
+    private fun words(pill: LinearLayout) = pill.getChildAt(pill.childCount - 1) as TextView
+
+    private fun chip(pill: LinearLayout, on: Boolean) {
+        pill.background = Style.box(context, if (on) Style.text else Style.surfaceHigh, 24)
+        words(pill).setTextColor(if (on) Color.BLACK else Style.text)
+        words(pill).textSize = 14f
+        pill.setPadding(0, 0, 0, 0)
     }
 
     private fun refresh() {
@@ -125,17 +150,18 @@ class Picker(
                 Filter.IMAGES -> it.kind == Kind.IMAGE
             }
         }
-        filterButtons.forEachIndexed { i, button ->
-            val on = Filter.values()[i] == filter
-            button.background = Style.box(context, if (on) Style.text else Style.surfaceHigh)
-            button.setTextColor(if (on) Color.BLACK else Style.text)
-        }
-        smallButton.text = if (showSmall) "Small: shown" else "Small: hidden"
-        val count = "${shown.size} shown, ${selected.size} selected"
-        status.text = if (note.isEmpty()) count else "$count. $note"
-        selectButton.text = if (shown.isNotEmpty() && shown.all { it.url in selected }) "Clear" else "Select all"
-        downloadButton.text = if (selected.isEmpty()) "Download" else "Download ${selected.size}"
-        downloadButton.alpha = if (selected.isEmpty()) 0.4f else 1f
+        filterChips.forEachIndexed { i, pill -> chip(pill, Filter.values()[i] == filter) }
+        chip(smallChip, showSmall)
+        words(smallChip).text = if (showSmall) "Icons on" else "Icons off"
+        title.text = if (shown.size == 1) "1 item" else "${shown.size} items"
+        status.text = note.ifEmpty { "${selected.size} selected" }
+        empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        words(selectButton).text =
+            if (shown.isNotEmpty() && shown.all { it.url in selected }) "Clear" else "Select all"
+        val label = if (selected.isEmpty()) "Download" else "Download ${selected.size}"
+        words(downloadButton).text = label
+        downloadButton.contentDescription = label
+        downloadButton.alpha = if (selected.isEmpty()) 0.45f else 1f
         adapter.notifyDataSetChanged()
     }
 
@@ -153,22 +179,28 @@ class Picker(
 
     private inner class Cell(context: Context) : FrameLayout(context) {
         private val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        private val caption: TextView = Style.label(context, "", 11f).apply {
-            setBackgroundColor(Color.argb(190, 0, 0, 0))
-            val p = Style.dp(context, 6)
-            setPadding(p, p / 2, p, p / 2)
-        }
-        private val mark = Style.label(context, "", 14f, Color.BLACK).apply { gravity = Gravity.CENTER }
+        private val placeholder = Style.icon(context, R.drawable.i_image, Style.dim, 34)
+        private val caption = Style.label(context, "", 13f, Style.text, "Medium")
+        private val mark = ImageView(context)
+        private val ring = View(context)
 
         init {
-            background = Style.box(context, Style.surface, 10)
+            background = Style.box(context, Style.surface, 20)
             clipToOutline = true
+            addView(placeholder, LayoutParams(Style.dp(context, 34), Style.dp(context, 34), Gravity.CENTER))
             addView(image, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            caption.maxLines = 2
+            val p = Style.dp(context, 10)
+            caption.setPadding(p, p * 3, p, p)
+            caption.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xE6000000.toInt())
+            )
             addView(caption, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-            val size = Style.dp(context, 26)
-            addView(mark, LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
-                setMargins(0, size / 4, size / 4, 0)
-            })
+            addView(ring, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            val size = Style.dp(context, 30)
+            val inset = Style.dp(context, 10)
+            mark.setPadding(size / 5, size / 5, size / 5, size / 5)
+            addView(mark, LayoutParams(size, size, Gravity.TOP or Gravity.END).apply { setMargins(0, inset, inset, 0) })
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -177,18 +209,24 @@ class Picker(
 
         fun bind(item: Found) {
             val preview = item.thumb ?: if (item.kind == Kind.IMAGE) item.url else null
+            placeholder.setImageResource(if (item.kind == Kind.IMAGE) R.drawable.i_image else R.drawable.i_film)
             Thumbs.load(image, preview, referer, userAgent)
-            val type = when (item.kind) {
-                Kind.IMAGE -> if (item.width > 0) "${item.width} x ${item.height}" else "Image"
-                Kind.VIDEO -> "Video"
-                Kind.STREAM -> "Stream"
-                Kind.PAGE -> "Video"
+            caption.text = when (item.kind) {
+                Kind.IMAGE -> if (item.width > 0) "Image ${item.width} × ${item.height}" else "Image"
+                Kind.STREAM -> "Stream: ${item.title}"
+                else -> "Video: ${item.title}"
             }
-            caption.text = if (item.kind == Kind.IMAGE) type else "$type: ${item.title}"
             val on = item.url in selected
-            mark.text = if (on) "✓" else ""
-            mark.background = Style.box(context, if (on) Style.accent else Color.argb(150, 80, 80, 80), 13)
-            image.alpha = if (on) 0.6f else 1f
+            contentDescription = (if (on) "Selected " else "") + caption.text
+            mark.setImageResource(if (on) R.drawable.i_check else 0)
+            mark.imageTintList = android.content.res.ColorStateList.valueOf(Style.onAccent)
+            mark.background = Style.box(context, if (on) Style.accent else 0x99000000.toInt(), 15).apply {
+                if (!on) setStroke(Style.dp(context, 2), Color.WHITE)
+            }
+            ring.background = if (on) GradientDrawable().apply {
+                cornerRadius = Style.dp(context, 20).toFloat()
+                setStroke(Style.dp(context, 3), Style.accent)
+            } else null
         }
     }
 }

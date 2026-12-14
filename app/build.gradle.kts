@@ -11,9 +11,12 @@ android {
         applicationId = "com.misbahkhan.grab"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 2
+        versionName = "0.2.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+            if (project.hasProperty("emulator")) abiFilters += "x86_64"
+        }
     }
 
     // yt-dlp, Python and ffmpeg are run as files, so native libs must be unpacked.
