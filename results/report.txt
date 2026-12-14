@@ -1,0 +1,51 @@
+Performing Streamed Install
+Success
+start page: app running
+--- ad block
+FAIL popup stopped 
+PASS ad boxes hidden 
+FAIL forced redirect stopped 
+PASS banner image never requested 
+--- one entry per video
+tapped 'Download'
+tapped 'Select all'
+tapped 'Download 1'
+PASS one video listed 
+PASS downloaded at 720p height=720
+--- parts and speed
+tapped 'Download'
+tapped 'Select all'
+tapped 'Download 1'
+tapped 'Downloads'
+FAIL speed shown Back | Downloads | Clear finished | Big video | Saved in Download/Grab | Open | Remove from list | Quality test (1) | Saved in Download/Grab | Open | Remove from list
+PASS big file complete 
+PASS big file fetched in parts ['0-3012803', '3012804-6025607', '6025608-9038411', '9038412-12051217']
+tapped 'Back'
+--- page video and pictures
+tapped 'Download'
+tapped 'Select all'
+tapped 'Download 4'
+PASS yt-dlp used aria2c 
+--- settings
+tapped 'Menu'
+tapped 'Settings'
+tapped 'More: Parts per file'
+tapped 'Less: Downloads at once'
+tapped 'Downloads'
+--- Download/Grab
+total 12168
+-rw-rw---- 1 u0_a119 media_rw   301778 2026-12-14 05:33 Quality test (1) [video-1].mp4
+-rw-rw---- 1 u0_a119 media_rw    51218 2026-12-14 05:37 Test page (1) [page-1].mp4
+-rw-rw---- 1 u0_a119 media_rw 12051218 2026-12-14 05:35 big.mp4
+-rw-rw---- 1 u0_a119 media_rw     5096 2026-12-14 05:37 one.jpg
+-rw-rw---- 1 u0_a119 media_rw     5097 2026-12-14 05:37 three.jpg
+-rw-rw---- 1 u0_a119 media_rw     5096 2026-12-14 05:37 two.jpg
+
+tapped 'Back'
+end: app running
+--- youtube, not asserted
+tapped 'Download'
+--- crashes
+none
+--- app errors
+none
