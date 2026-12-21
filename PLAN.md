@@ -82,3 +82,13 @@ Still to check on a real phone: YouTube downloads, YouTube ad skip, sites that n
 4. Settings: downloads at the same time, parts per file (own splitter for direct files,
    aria2c and parallel fragments for yt-dlp)
 5. Emulator test covers each of these
+
+## Version 0.4
+1. Saved files: real file name from the video title, always .mp4 for video, saved through
+   MediaStore so they show in Files and Gallery apps (no ids or odd extensions in the name)
+2. One tap bulk download: "All videos" button in the picker takes every video on the current
+   page, one entry per video, no images. Quality Auto = best up to 1080p (720p if nothing
+   fits). Auto is the default
+3. Optional paging: off by default. If switched on (2, 3, 5 or 10 pages) the app follows the
+   page's "next" link in a hidden view and collects the videos of each page too
+4. Emulator test: file names, MediaStore listing, bulk button, paging off and on

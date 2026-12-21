@@ -14,8 +14,10 @@ or newer.
   long pages.
 - The first item from yt-dlp can take a few seconds to show up.
 - The shield button turns ad block on and off. Turn it off if a site you trust breaks.
-- Each video is listed once. It downloads at 720p, or the next one below. Change it in the
-  picker for one batch, or in **Menu, Settings** for good.
+- Each video is listed once. **All videos** in the picker downloads every video on the page in
+  one tap, no pictures. Quality is Auto (best up to 1080p) unless you pick another one. **Also
+  next pages** is off by default; switch it on to follow the page's "next" link.
+- Files are saved in Download/Grab with the video title as the name, as .mp4.
 - **Menu, Settings** also sets how many downloads run at once and how many parts each file
   is split into.
 - If a video site stops working, use **Update yt-dlp** in the menu.

@@ -16,6 +16,12 @@ class VideosTest {
         assertEquals(1080, Videos.pick<Int>(heights, 0) { it })
     }
 
+    @Test fun autoIsBestUpTo1080() {
+        assertEquals(1080, Videos.pick<Int>(listOf(2160, 1080, 720, 360), Videos.AUTO) { it })
+        assertEquals(480, Videos.pick<Int>(listOf(480, 360), Videos.AUTO) { it })
+        assertEquals(1440, Videos.pick<Int>(listOf(2160, 1440), Videos.AUTO) { it })
+    }
+
     @Test fun readsHeights() {
         assertEquals(720, Videos.heightIn("https://a.com/v/clip_720p.mp4?x=1080"))
         assertEquals(720, Videos.heightIn("https://a.com/v/1280x720/clip.mp4"))

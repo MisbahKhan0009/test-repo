@@ -4,9 +4,14 @@ package com.misbahkhan.grab.media
 object Videos {
 
     /** Heights offered in the app. 0 means the best there is. */
-    val qualities = listOf(360, 480, 720, 1080, 0)
+    const val AUTO = -1
+    val qualities = listOf(AUTO, 360, 480, 720, 1080, 0)
 
-    fun name(quality: Int) = if (quality == 0) "Best" else "${quality}p"
+    fun name(quality: Int) = when (quality) {
+        AUTO -> "Auto"
+        0 -> "Best"
+        else -> "${quality}p"
+    }
 
     private val size = Regex("(?<![0-9])(\\d{3,4})x(\\d{3,4})(?![0-9])")
     private val height = Regex("(?i)(?<![a-z0-9])(2160|1440|1080|720|576|540|480|360|270|240|144)p?(?![a-z0-9])")
@@ -26,11 +31,15 @@ object Videos {
         return height.replace(size.replace(url.substringBefore('?').substringBefore('#'), "#"), "#")
     }
 
-    /** The wanted height, else the next one below, else the smallest above. */
+    /** The wanted height, else the next one below, else the smallest above. [AUTO] and 0 are special. */
     fun <T> pick(options: List<T>, wanted: Int, heightOf: (T) -> Int): T {
         val known = options.filter { heightOf(it) > 0 }
         if (known.isEmpty()) return options.first()
         if (wanted == 0) return known.maxByOrNull(heightOf)!!
+        // Auto is the best up to 1080p, and 720p when everything on offer is bigger.
+        if (wanted == AUTO) {
+            return known.filter { heightOf(it) <= 1080 }.maxByOrNull(heightOf) ?: return pick(options, 720, heightOf)
+        }
         return known.filter { heightOf(it) <= wanted }.maxByOrNull(heightOf)
             ?: known.minByOrNull(heightOf)!!
     }

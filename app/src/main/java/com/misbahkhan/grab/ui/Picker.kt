@@ -25,6 +25,8 @@ class Picker(
     private val userAgent: String,
     initialQuality: Int,
     private val onDownload: (List<Found>, Int) -> Unit,
+    /** Pages to follow after this one (0 for none), the quality, and the videos found here. */
+    private val onAll: (Int, Int, List<Found>) -> Unit,
     private val onScroll: () -> Unit,
     private val onClose: () -> Unit,
 ) : LinearLayout(context) {
@@ -38,6 +40,7 @@ class Picker(
     private var engineFound = false
     private var quality = initialQuality
     private var choosing = false
+    private var pages = 0
     private var shown = emptyList<Found>()
     private var filter = Filter.ALL
     private var showSmall = false
@@ -55,7 +58,7 @@ class Picker(
     }
     private val smallChip = Style.pill(context, "Icons off") { showSmall = !showSmall; refresh() }
     private val selectButton = Style.pill(context, "Select all") { toggleAll() }
-    private val downloadButton = Style.pill(context, "Download", R.drawable.i_download, Style.accent, Style.onAccent) {
+    private val downloadButton = Style.pill(context, "Download", R.drawable.i_download, Style.surfaceHigh, Style.text) {
         val chosen = items.values.filter { it.url in selected }
         if (chosen.isNotEmpty()) onDownload(chosen, quality)
     }
@@ -63,6 +66,15 @@ class Picker(
     private val choices = Style.row(context)
     private val choiceChips = Videos.qualities.map { q ->
         Style.pill(context, Videos.name(q)) { quality = q; choosing = false; refresh() }
+    }
+    private val pagesChip = Style.pill(context, "Off") {
+        val steps = listOf(0, 2, 3, 5, 10)
+        pages = steps[(steps.indexOf(pages) + 1) % steps.size]
+        refresh()
+    }
+    private val allButton = Style.pill(context, "All videos", R.drawable.i_download, Style.accent, Style.onAccent) {
+        val videos = videos()
+        if (videos.isNotEmpty()) onAll(pages, quality, videos)
     }
     private val empty = Style.label(context, "Nothing found yet", 16f, Style.dim)
     private val adapter = Cells()
@@ -111,6 +123,13 @@ class Picker(
         addView(choices, Style.fill())
         Style.gap(choices, bottom = 10)
 
+        val more = Style.row(context)
+        more.addView(Style.label(context, "Also next pages", 14f, Style.dim), Style.weighted())
+        pagesChip.minimumHeight = Style.dp(context, 40)
+        more.addView(pagesChip, LayoutParams(LayoutParams.WRAP_CONTENT, Style.dp(context, 40)))
+        addView(more, Style.fill())
+        Style.gap(more, bottom = 8)
+
         val grid = GridView(context).apply {
             numColumns = 2
             horizontalSpacing = Style.dp(context, 8)
@@ -130,12 +149,14 @@ class Picker(
         middle.addView(empty, FrameLayout.LayoutParams(-1, -1))
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
+        addView(allButton, LayoutParams(LayoutParams.MATCH_PARENT, Style.dp(context, 54)))
+        Style.gap(allButton, top = 12)
         val bottom = Style.row(context)
-        bottom.addView(selectButton, Style.weighted(height = Style.dp(context, 54)))
-        bottom.addView(downloadButton, Style.weighted(height = Style.dp(context, 54), weight = 1.5f))
+        bottom.addView(selectButton, Style.weighted(height = Style.dp(context, 50)))
+        bottom.addView(downloadButton, Style.weighted(height = Style.dp(context, 50), weight = 1.5f))
         Style.gap(downloadButton, left = 8)
         addView(bottom, Style.fill())
-        Style.gap(bottom, top = 12)
+        Style.gap(bottom, top = 8)
         refresh()
     }
 
@@ -179,9 +200,14 @@ class Picker(
         pill.setPadding(0, 0, 0, 0)
     }
 
+    private fun listed(it: Found) = it.url !in covered && !(engineFound && it.player) && (showSmall || !it.isSmall)
+
+    /** Every video there is, one entry each, whatever the filter shows. */
+    private fun videos() = items.values.filter { listed(it) && it.kind != Kind.IMAGE }
+
     private fun refresh() {
         shown = items.values.filter {
-            it.url !in covered && !(engineFound && it.player) && (showSmall || !it.isSmall) && when (filter) {
+            listed(it) && when (filter) {
                 Filter.ALL -> true
                 Filter.VIDEOS -> it.kind != Kind.IMAGE
                 Filter.IMAGES -> it.kind == Kind.IMAGE
@@ -189,8 +215,16 @@ class Picker(
         }
         filterChips.forEachIndexed { i, pill -> chip(pill, Filter.values()[i] == filter) }
         chip(smallChip, showSmall)
+        qualityChip.minimumHeight = Style.dp(context, 40)
         words(smallChip).text = if (showSmall) "Icons on" else "Icons off"
         words(qualityChip).text = Videos.name(quality)
+        words(pagesChip).text = if (pages == 0) "Off" else "$pages pages"
+        chip(pagesChip, pages > 0)
+        val count = videos().size
+        val all = if (pages > 0) "All videos, $pages more pages" else "All videos ($count)"
+        words(allButton).text = all
+        allButton.contentDescription = all
+        allButton.alpha = if (count == 0) 0.45f else 1f
         choices.visibility = if (choosing) View.VISIBLE else View.GONE
         choiceChips.forEachIndexed { i, pill -> chip(pill, Videos.qualities[i] == quality) }
         title.text = if (shown.size == 1) "1 item" else "${shown.size} items"

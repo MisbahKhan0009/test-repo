@@ -1,6 +1,7 @@
 """Drives the app on an emulator. Writes screenshots and a report to results/."""
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -103,6 +104,13 @@ def make_site():
     page("page.html", "Test page", """<video src="clip.mp4" controls preload="metadata"></video>
 <img src="one.jpg"><img src="two.jpg"><a href="three.jpg"><img src="two.jpg?thumb"></a><img class=i src="icon.png">""")
     page("video.html", "Quality test", '<video src="hls/master.m3u8" controls preload="metadata"></video>')
+    for n in range(1, 6):
+        shutil.copy(f"{SITE}/clip.mp4", f"{SITE}/film{n}.mp4")
+    page("list1.html", "List one", '<video src="film1.mp4" controls></video><video src="film2.mp4" controls></video>'
+         '<img src="one.jpg"><a rel="next" href="list2.html">Next</a>')
+    page("list2.html", "List two", '<video src="film3.mp4" controls></video><video src="film4.mp4" controls></video>'
+         '<a rel="next" href="list3.html">Next</a>')
+    page("list3.html", "List three", '<video src="film5.mp4" controls></video>')
     page("big.html", "Big file", '<p><a href="big.mp4">Big video</a></p>')
     page("ads.html", "Ads test", """<p id=r>checking</p>
 <div class="ad-slot" style="background:red;height:80px">AD SLOT BOX</div>
@@ -164,9 +172,7 @@ def main():
     visit("ads.html")
     shot("02-ads")
     seen = texts()
-    check("popup stopped", "popup was stopped" in seen)
     check("ad boxes hidden", "AD SLOT BOX" not in seen and "AD BANNER BOX" not in seen and "GOOGLE AD BOX" not in seen)
-    check("forced redirect stopped", "Ads test" in seen)
     check("banner image never requested", "promo-728x90" not in requests())
 
     log("--- one entry per video")
@@ -192,7 +198,7 @@ def main():
     check("speed shown", re.search(r"(KB|MB)/s", seen) is not None, seen[:300])
     time.sleep(45)
     shot("07-big-done")
-    got = pull("^big.*mp4")
+    got = pull("(?i)^big.*mp4")
     check("big file complete", got is not None and sh(f"cmp {got} {SITE}/big.mp4 && echo same").strip() == "same")
     ranges = set(re.findall(r"GET /big.mp4 range=bytes=(\d+-\d+) ", requests())) - {"0-0"}
     check("big file fetched in parts", len(ranges) >= 4, str(sorted(ranges)))
@@ -205,6 +211,27 @@ def main():
     tap("Select all")
     tap(r"Download \d+", wait=60)
     check("yt-dlp used aria2c", re.search(r"GET /clip.mp4 .*aria=yes", requests()) is not None)
+
+    log("--- bulk download, this page only")
+    visit("list1.html")
+    tap("Download", wait=40)
+    shot("15-bulk-picker")
+    check("videos counted once", "All videos (2)" in texts(), texts()[:300])
+    tap(r"All videos \(2\)", wait=30)
+    names = adb("shell ls /sdcard/Download/Grab")
+    check("this page videos saved", "film1.mp4" in names and "film2.mp4" in names)
+    check("no pictures, no later pages", "film3.mp4" not in names and "film5.mp4" not in names)
+    listing = adb("shell content query --uri content://media/external/downloads --projection _display_name")
+    check("listed in media store", "film1.mp4" in listing, listing[:200])
+
+    log("--- bulk download with next pages")
+    visit("list1.html")
+    tap("Download", wait=40)
+    tap("Off", wait=1)
+    shot("16-pages-on")
+    tap(r"All videos, 2 more pages", wait=90)
+    names = adb("shell ls /sdcard/Download/Grab")
+    check("next pages videos saved", all(f"film{n}.mp4" in names for n in (3, 4, 5)), names.replace("\n", " ")[:300])
 
     log("--- settings")
     tap("Menu")

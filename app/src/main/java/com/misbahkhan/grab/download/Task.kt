@@ -13,8 +13,8 @@ class Task(
     val userAgent: String,
     /** True when yt-dlp does the work, false for a plain file download. */
     val engine: Boolean,
-    /** Wanted video height, 0 for the best there is. */
-    val quality: Int = 720,
+    /** Wanted video height, 0 for the best there is, -1 for Auto. */
+    val quality: Int = -1,
 ) {
     /** Bytes a second while running. */
     @Volatile var speed = 0L
@@ -35,7 +35,7 @@ class Task(
         fun fromJson(o: JSONObject) = Task(
             o.getString("id"), o.getString("url"), o.optString("fallback").ifEmpty { null },
             o.optString("title"), o.optString("referer"), o.optString("userAgent"),
-            o.optBoolean("engine"), o.optInt("quality", 720),
+            o.optBoolean("engine"), o.optInt("quality", -1),
         ).also {
             it.status = Status.valueOf(o.optString("status", "PAUSED"))
             it.progress = o.optInt("progress")

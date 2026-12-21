@@ -519,6 +519,7 @@ class MainActivity : Activity() {
                 closeOverlay()
                 toast(if (chosen.size == 1) "1 item added" else "${chosen.size} items added")
             },
+            onAll = { pages, quality, videos -> downloadAll(source, view = picker, page, userAgent, pages, quality, videos) },
             onScroll = { scrollAndRescan(source) },
             onClose = { closeOverlay() },
         )
@@ -526,6 +527,94 @@ class MainActivity : Activity() {
         picker = view
         collect(source, view)
         probe(page, userAgent, view)
+    }
+
+    /** One tap: every video here, plus the ones on the next [pages] pages when asked. */
+    private fun downloadAll(
+        source: Tab, view: Picker?, page: String, userAgent: String, pages: Int, quality: Int, videos: List<Found>,
+    ) {
+        fun finish(all: Collection<Found>) {
+            Downloads.add(all.toList(), page, userAgent, quality)
+            closeOverlay()
+            toast(if (all.size == 1) "1 video added" else "${all.size} videos added")
+        }
+        if (pages == 0 || view == null) return finish(videos)
+
+        val collected = LinkedHashMap<String, Found>()
+        videos.forEach { collected[it.url] = it }
+        val seen = hashSetOf(page)
+        val hidden = WebView(this)
+        hidden.settings.javaScriptEnabled = true
+        hidden.settings.domStorageEnabled = true
+        hidden.settings.mediaPlaybackRequiresUserGesture = true
+        hidden.settings.userAgentString = userAgent
+        var ticket = 0
+        var current = page
+
+        fun done() {
+            hidden.stopLoading()
+            hidden.destroy()
+            if (picker === view) finish(collected.values)
+        }
+
+        lateinit var step: (WebView, Int) -> Unit
+
+        fun scanHidden(number: Int, url: String) {
+            hidden.evaluateJavascript(PageScanner.SCRIPT) { json ->
+                val onPage = PageScanner.parse(json, emptyList()).filter { it.kind != Kind.IMAGE }
+                thread {
+                    val named = probeSync(url, userAgent)
+                    runOnUiThread {
+                        val all = if (named.isNotEmpty()) named + onPage.filter { !it.player } else onPage
+                        all.forEach { if (it.url !in collected) collected[it.url] = it }
+                        step(hidden, number)
+                    }
+                }
+            }
+        }
+
+        step = { from, number ->
+            if (picker !== view) {
+                hidden.destroy()
+            } else {
+                from.evaluateJavascript(PageScanner.NEXT) { raw ->
+                    val next = raw?.trim('"')?.replace("\\/", "/") ?: ""
+                    if (number > pages || !next.startsWith("http") || !seen.add(next)) {
+                        done()
+                    } else {
+                        view.note = "Collecting page ${number + 1} of ${pages + 1}, ${collected.size} videos so far..."
+                        current = next
+                        val mine = ++ticket
+                        hidden.loadUrl(next)
+                        // A page that never finishes loading is used as it is after a while.
+                        hidden.postDelayed({
+                            if (mine == ticket) {
+                                ticket++
+                                scanHidden(seen.size, next)
+                            }
+                        }, 25_000)
+                    }
+                }
+            }
+        }
+        hidden.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (!request.isForMainFrame && AdBlock.blocks(request.url.toString(), current)) empty() else null
+
+            override fun onPageFinished(view: WebView, url: String) {
+                val mine = ticket
+                // Pages fill in after loading, so give them a moment.
+                view.postDelayed({
+                    if (mine == ticket) {
+                        ticket++
+                        val at = current
+                        scanHidden(seen.size, at)
+                    }
+                }, 2500)
+            }
+        }
+        view.note = "Collecting page 1 of ${pages + 1}..."
+        step(source.web, 1)
     }
 
     private fun collect(source: Tab, view: Picker) {
@@ -576,25 +665,30 @@ class MainActivity : Activity() {
     /** Asks yt-dlp what the page itself holds: one video, a playlist or nothing. */
     private fun probe(page: String, userAgent: String, view: Picker) {
         view.note = "Checking the page with yt-dlp..."
-        val cookies = File(cacheDir, "probe-cookies.txt")
-        val hasCookies = Cookies.writeFile(cookies, listOf(page))
         thread {
-            val found = try {
-                App.awaitEngine()
-                val request = YoutubeDLRequest(page)
-                    .addOption("--dump-single-json")
-                    .addOption("--flat-playlist")
-                    .addOption("--playlist-end", 200)
-                    .addOption("--user-agent", userAgent)
-                if (hasCookies) request.addOption("--cookies", cookies.absolutePath)
-                read(JSONObject(YoutubeDL.getInstance().execute(request, null, null).out), page)
-            } catch (e: Exception) {
-                emptyList()
-            }
+            val found = probeSync(page, userAgent)
             runOnUiThread {
                 view.add(found, first = true)
                 view.note = if (found.isEmpty()) "yt-dlp found no video at this address" else ""
             }
+        }
+    }
+
+    /** Waits for yt-dlp's answer, so call it away from the main thread. */
+    private fun probeSync(page: String, userAgent: String): List<Found> {
+        val cookies = File(cacheDir, "probe-cookies-${Thread.currentThread().id}.txt")
+        val hasCookies = Cookies.writeFile(cookies, listOf(page))
+        return try {
+            App.awaitEngine()
+            val request = YoutubeDLRequest(page)
+                .addOption("--dump-single-json")
+                .addOption("--flat-playlist")
+                .addOption("--playlist-end", 200)
+                .addOption("--user-agent", userAgent)
+            if (hasCookies) request.addOption("--cookies", cookies.absolutePath)
+            read(JSONObject(YoutubeDL.getInstance().execute(request, null, null).out), page)
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 

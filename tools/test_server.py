@@ -5,7 +5,7 @@ import sys
 import time
 
 SITE, LOG = sys.argv[1], sys.argv[2]
-SLOW = {"/big.mp4": 300_000}  # bytes a second for each connection
+SLOW = {"/big.mp4": 100_000}  # bytes a second for each connection
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

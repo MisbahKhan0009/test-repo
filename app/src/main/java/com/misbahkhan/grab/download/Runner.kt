@@ -3,12 +3,16 @@ package com.misbahkhan.grab.download
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.Environment
+import android.provider.MediaStore
+import android.os.Build
+import android.content.ContentValues
 import android.os.Process
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import com.misbahkhan.grab.App
 import com.misbahkhan.grab.media.MediaUrls
+import com.misbahkhan.grab.media.Kind
 import com.misbahkhan.grab.media.Videos
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -71,17 +75,29 @@ class Runner(private val context: Context, private val task: Task, private val o
     private fun ytdlp(dir: File, parts: Int, aria: Boolean) {
         val out = File(dir, "out").apply { mkdirs() }
         val request = YoutubeDLRequest(task.url)
-            .addOption("-o", out.absolutePath + "/%(title).100B [%(id).40B].%(ext)s")
-            .addOption("-f", "bv*+ba/b")
-            .addOption("--merge-output-format", "mp4/mkv")
+            .addOption("-o", out.absolutePath + "/%(title).120B.%(ext)s")
+            .addOption("--merge-output-format", "mp4")
+            .addOption("--remux-video", "mp4")
             .addOption("--no-playlist")
             .addOption("--no-mtime")
             .addOption("--concurrent-fragments", parts)
             .addOption("--user-agent", task.userAgent)
             .addOption("--referer", task.referer)
         // Prefers the largest quality up to the wanted one, else the smallest above it.
-        val sort = if (task.quality > 0) "res:${task.quality},ext:mp4:m4a" else "res,ext:mp4:m4a"
-        request.addOption("-S", sort)
+        when {
+            task.quality == Videos.AUTO -> {
+                request.addOption("-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*[height<=720]+ba/bv*+ba/b")
+                request.addOption("-S", "res,ext:mp4:m4a")
+            }
+            task.quality > 0 -> {
+                request.addOption("-f", "bv*+ba/b")
+                request.addOption("-S", "res:${task.quality},ext:mp4:m4a")
+            }
+            else -> {
+                request.addOption("-f", "bv*+ba/b")
+                request.addOption("-S", "res,ext:mp4:m4a")
+            }
+        }
         if (aria) {
             request.addOption("--downloader", "libaria2c.so")
             request.addOption("--downloader", "dash,m3u8:native")
@@ -193,12 +209,18 @@ class Runner(private val context: Context, private val task: Task, private val o
     }
 
     private fun finish(dir: File, part: File, start: String, url: String, type: String) {
-        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
-            ?: MediaUrls.extension(url).ifEmpty { "bin" }
+        val fromUrl = MediaUrls.extension(url)
+        val known = MimeTypeMap.getSingleton()
+        val extension = when {
+            type.startsWith("video/") || type.startsWith("image/") ->
+                known.getExtensionFromMimeType(type)?.takeIf { it != "bin" } ?: fromUrl.ifEmpty { "mp4" }
+            fromUrl in setOf("mp4", "m4v", "mov", "webm", "mkv", "jpg", "jpeg", "png", "gif", "webp", "avif") -> fromUrl
+            MediaUrls.kindOf(url) == Kind.VIDEO || MediaUrls.kindOf(start) == Kind.VIDEO -> "mp4"
+            else -> known.getExtensionFromMimeType(type) ?: fromUrl.ifEmpty { "bin" }
+        }.let { if (it == "m4v" || it == "mov") "mp4" else it }
+        val name = MediaUrls.clean(task.title).ifEmpty { MediaUrls.baseName(start) }
         val out = File(dir, "out").apply { mkdirs() }
-        if (!part.renameTo(File(out, MediaUrls.baseName(start) + "." + extension))) {
-            throw IOException("Could not save the file")
-        }
+        if (!part.renameTo(File(out, "$name.$extension"))) throw IOException("Could not save the file")
     }
 
     private fun save(connection: HttpURLConnection, part: File, resume: Boolean) {
@@ -224,19 +246,44 @@ class Runner(private val context: Context, private val task: Task, private val o
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
             ?.sortedByDescending { it.length() }
         if (results.isNullOrEmpty()) throw IOException("Nothing was downloaded")
+        val saved = results.map { store(it) }
+        task.file = saved.first()
+        dir.deleteRecursively()
+    }
+
+    /** Puts a finished file into Download/Grab so file managers and the gallery list it. */
+    private fun store(source: File): String {
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(source.extension.lowercase())
+            ?: "application/octet-stream"
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Grab")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Cannot create the file in Downloads")
+            try {
+                resolver.openOutputStream(uri)!!.use { out -> source.inputStream().use { it.copyTo(out) } }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+            source.delete()
+            return uri.toString()
+        }
         val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Grab")
         if (!folder.exists() && !folder.mkdirs()) throw IOException("Cannot create Download/Grab")
-        val saved = results.map { source ->
-            val target = free(folder, source.name)
-            if (!source.renameTo(target)) {
-                source.copyTo(target)
-                source.delete()
-            }
-            target.absolutePath
+        val target = free(folder, source.name)
+        if (!source.renameTo(target)) {
+            source.copyTo(target)
+            source.delete()
         }
-        task.file = saved.first()
-        MediaScannerConnection.scanFile(context, saved.toTypedArray(), null, null)
-        dir.deleteRecursively()
+        MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+        return target.absolutePath
     }
 
     private fun free(folder: File, name: String): File {

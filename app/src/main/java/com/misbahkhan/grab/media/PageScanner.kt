@@ -65,6 +65,23 @@ object PageScanner {
     })()
     """.trimIndent()
 
+    /** Returns the address of the page's "next" link, or an empty string. */
+    val NEXT = """
+    (function () {
+      function abs(u) { try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
+      var rel = document.querySelector('link[rel~="next"][href],a[rel~="next"][href]');
+      if (rel) return abs(rel.getAttribute('href'));
+      var words = /^(next|next page|older|older posts|more|load more|\u203a|\u00bb|>|>>|\u2192)${'$'}/i;
+      var links = document.querySelectorAll('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var a = links[i];
+        var label = (a.getAttribute('aria-label') || a.title || a.textContent || '').trim();
+        if (words.test(label) && a.offsetParent !== null && a.getAttribute('href').charAt(0) !== '#') return abs(a.getAttribute('href'));
+      }
+      return '';
+    })()
+    """.trimIndent()
+
     /** Scrolls down a screen at a time so lazy loaded items appear. */
     val SCROLL = """
     (function () {

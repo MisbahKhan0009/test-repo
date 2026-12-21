@@ -13,7 +13,7 @@ object Settings {
 
     fun atOnce(context: Context) = prefs(context).getInt("atOnce", DEFAULT_AT_ONCE)
     fun parts(context: Context) = prefs(context).getInt("parts", DEFAULT_PARTS)
-    fun quality(context: Context) = prefs(context).getInt("quality", 720)
+    fun quality(context: Context) = prefs(context).getInt("quality", -1)
 
     fun setAtOnce(context: Context, value: Int) {
         val n = value.coerceIn(1, MAX_AT_ONCE)

@@ -3,6 +3,7 @@ package com.misbahkhan.grab
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.view.Gravity
@@ -81,24 +82,30 @@ class DownloadsActivity : Activity() {
 
     private fun openFile(task: Task) {
         val path = task.file ?: return
+        if (path.startsWith("content://")) {
+            val uri = Uri.parse(path)
+            val there = try { contentResolver.openInputStream(uri)?.use { true } ?: false } catch (e: Exception) { false }
+            if (there) view(uri) else Toast.makeText(this, "The file is no longer there", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!File(path).exists()) {
             Toast.makeText(this, "The file is no longer there", Toast.LENGTH_SHORT).show()
             return
         }
-        MediaScannerConnection.scanFile(this, arrayOf(path), null) { _, uri ->
+        MediaScannerConnection.scanFile(this, arrayOf(path), null) { _, found ->
             runOnUiThread {
-                if (uri == null) {
-                    Toast.makeText(this, "Saved at $path", Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, contentResolver.getType(uri) ?: "*/*")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                } catch (e: ActivityNotFoundException) {
-                    Toast.makeText(this, "No app can open this file", Toast.LENGTH_SHORT).show()
-                }
+                if (found == null) Toast.makeText(this, "Saved at $path", Toast.LENGTH_LONG).show() else view(found)
             }
+        }
+    }
+
+    private fun view(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, contentResolver.getType(uri) ?: "*/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No app can open this file", Toast.LENGTH_SHORT).show()
         }
     }
 
